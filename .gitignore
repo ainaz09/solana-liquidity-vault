@@ -1,0 +1,10 @@
+.anchor/
+.DS_Store
+target/
+node_modules/
+test-ledger/
+.yarn/
+# Never commit keys or seed phrases (course rule)
+*-keypair.json
+id.json
+.env

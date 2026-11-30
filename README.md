@@ -1,0 +1,31 @@
+# Liquidity Vault (Solana course, weeks 8-15)
+
+A vault program: users deposit tokens, receive share tokens (their part of the pool), and later withdraw. The vault admin deploys pooled liquidity to a Raydium CLMM pool (weeks 11-13).
+
+## Week 8: account layout
+
+| Account | Seeds | Owner | Purpose |
+|---|---|---|---|
+| `Config` | `["config", admin]` | program | Settings: admin, deposit mint, share mint, vault token account, total shares |
+| `share_mint` | `["share_mint", config]` | Token program, mint authority = `Config` PDA | Share token: receipt for a user's part of the pool |
+| `vault_token` | `["vault", config]` | Token program, owner = `Config` PDA | Holds the deposited tokens |
+| `UserPosition` | `["position", config, user]` | program | Per-user card: owner and share balance |
+
+PDAs have no private key. Only this program can sign for them, so no admin or other user can take tokens out of the vault directly.
+
+## Instructions
+
+- `initialize_vault`: creates `Config`, `share_mint`, `vault_token`.
+- `open_position`: creates the user's `UserPosition`. Its address is derived from (config, user), so it can be found without a list of users.
+
+## Build and deploy (devnet)
+
+```bash
+anchor build
+anchor keys sync          # replaces the placeholder program id
+anchor deploy --provider.cluster devnet
+```
+
+## Status
+
+- Written, not yet built or deployed. Devnet deployment and Explorer links will be added once it is built on a machine with Solana CLI and Anchor installed.
