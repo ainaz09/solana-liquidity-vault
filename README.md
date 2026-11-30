@@ -17,6 +17,16 @@ PDAs have no private key. Only this program can sign for them, so no admin or ot
 
 - `initialize_vault`: creates `Config`, `share_mint`, `vault_token`.
 - `open_position`: creates the user's `UserPosition`. Its address is derived from (config, user), so it can be found without a list of users.
+- `deposit(amount)` (week 9): the user transfers `amount` tokens into `vault_token`, and the program mints share tokens to the user.
+
+### Share price (week 9)
+
+```
+first deposit:  shares = amount
+later:          shares = amount * total_shares / total_assets
+```
+
+`total_assets` is the vault's token balance before the deposit. A user who arrives after earnings were added gets fewer shares per token, so they cannot take a share of past earnings.
 
 ## Build and deploy (devnet)
 
@@ -28,4 +38,4 @@ anchor deploy --provider.cluster devnet
 
 ## Status
 
-- Written, not yet built or deployed. Devnet deployment and Explorer links will be added once it is built on a machine with Solana CLI and Anchor installed.
+- Weeks 8-9 written, not yet built or deployed. Devnet deployment and Explorer links will be added once it is built on a machine with Solana CLI and Anchor installed.
