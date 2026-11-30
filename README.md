@@ -57,6 +57,13 @@ Reference for the CLMM pool and its accounts: `docs/week11-raydium-clmm-notes.md
 - `clmm_collect_fees(amount_0_min, amount_1_min)`: `decrease_liquidity_v2` with `liquidity = 0` collects fees.
 - `clmm_close_position()`: closes the position. Collect fees first; liquidity and owed fees must be zero.
 
+### Share accounting while funds are in a pool
+
+- `Config.open_positions` counts open CLMM positions. `clmm_open_position` adds 1, `clmm_close_position` subtracts 1.
+- `deposit` and `withdraw` fail with `FundsDeployed` while `open_positions > 0`. The share price uses only the tokens in `vault_token`, so it is correct only when the funds are not in a position.
+- Admin CLMM instructions require the admin's signature (`has_one = admin`, `Signer`).
+- Limitation: the second token (`vault_b`, from swaps) is not counted in `total_assets`. Swaps that leave tokens in `vault_b` make the share price wrong. Fixing this needs a price for the second token, which is not implemented.
+
 Flags for all Raydium accounts: `programs/liquidity_vault/src/raydium.rs`.
 
 ### Open items before devnet (see `docs/week11-raydium-clmm-notes.md`, section 7)
