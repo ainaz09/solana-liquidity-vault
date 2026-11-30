@@ -39,8 +39,34 @@ anchor deploy --provider.cluster devnet
 
 ## Status
 
-- Weeks 8-10 written, not yet built or deployed. Devnet deployment and Explorer links will be added once it is built on a machine with Solana CLI and Anchor installed.
+- Weeks 8-13 written, not yet built or deployed. Devnet deployment and Explorer links will be added once it is built on a machine with Solana CLI and Anchor installed.
 
 ## Week 11: Raydium CLMM notes
 
 Reference for the CLMM pool and its accounts: `docs/week11-raydium-clmm-notes.md`. It lists which facts were confirmed in source and which are still unverified (section 7). Open items must be checked on devnet before weeks 12-13 code is written against them, in particular the devnet program id, the PDA for the position, and the reward accounts.
+
+## Week 12: swap through Raydium CLMM
+
+- `create_second_vault`: a second token account for the pool's other token, PDA `["vault_b", config, mint_b]`, owned by the config PDA.
+- `clmm_swap(amount, other_amount_threshold, sqrt_price_limit_x64, is_base_input)`: the vault swaps its own tokens through the CLMM pool. `other_amount_threshold` is the slippage limit: the minimum amount to receive. If the pool gives less, Raydium reverts the transaction.
+- The 13 Raydium accounts and their flags are in `raydium.rs` (`SWAP_FLAGS`). The vault checks that its input and output accounts are owned by the config PDA.
+
+## Week 13: CLMM position
+
+- `clmm_open_position(args)`: opens a position in `[tick_lower_index, tick_upper_index]`. The position NFT is owned by the config PDA. The client generates the position NFT mint and signs its creation.
+- `clmm_collect_fees(amount_0_min, amount_1_min)`: `decrease_liquidity_v2` with `liquidity = 0` collects fees.
+- `clmm_close_position()`: closes the position. Collect fees first; liquidity and owed fees must be zero.
+
+Flags for all Raydium accounts: `programs/liquidity_vault/src/raydium.rs`.
+
+### Open items before devnet (see `docs/week11-raydium-clmm-notes.md`, section 7)
+
+- Devnet CLMM program id: two sources disagree (`RAYDIUM_CLMM_DEVNET_ID` in `raydium.rs`).
+- Position PDA in `open_position_v2` (item 9): the source and the close/decrease instructions derive it differently.
+- Reward remaining accounts for collect (item 14).
+
+These items are not verified. Test on devnet before relying on them.
+
+## Client (course template)
+
+`client/` holds the course skeleton (TypeScript scripts: SPL token mint, transfers, burn, memo transfer). It is separate from the Anchor program. Its `.env` holds a devnet wallet key and must never be committed. The skeleton's `console.log` of the private key was removed.
