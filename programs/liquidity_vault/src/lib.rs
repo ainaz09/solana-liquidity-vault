@@ -233,6 +233,103 @@ pub mod liquidity_vault {
         )
     }
 
+    /// Week 13: open a CLMM position in [tick_lower, tick_upper]. The admin pays; the position NFT
+    /// is owned by the config PDA. `remaining_accounts` = the 22 accounts in order (notes section 3).
+    pub fn clmm_open_position(ctx: Context<ClmmCall>, args: OpenPositionArgs) -> Result<()> {
+        require!(args.liquidity > 0, VaultError::ZeroAmount);
+        let accounts = &ctx.remaining_accounts[..];
+        require!(
+            accounts.len() == OPEN_FLAGS.len(),
+            VaultError::RaydiumAccountsMissing
+        );
+        require!(*accounts[0].key == ctx.accounts.admin.key(), VaultError::BadAccountOrder);
+        require!(*accounts[1].key == ctx.accounts.config.key(), VaultError::BadAccountOrder);
+
+        let (admin, bump) = (ctx.accounts.config.admin, ctx.accounts.config.bump);
+        let seeds: &[&[&[u8]]] = &[&[b"config", admin.as_ref(), &[bump]]];
+        let data = serialize_args(&args)?;
+        invoke_clmm(
+            &ctx.accounts.raydium_clmm.to_account_info(),
+            "open_position_v2",
+            data,
+            accounts,
+            &OPEN_FLAGS,
+            seeds,
+        )?;
+
+        let config = &mut ctx.accounts.config;
+        config.open_positions = config
+            .open_positions
+            .checked_add(1)
+            .ok_or(VaultError::MathOverflow)?;
+        Ok(())
+    }
+
+    /// Week 13: collect fees. Calls decrease_liquidity_v2 with liquidity = 0 (notes item 16, UNVERIFIED).
+    /// `remaining_accounts` = the 16 accounts in order (notes section 4), then reward accounts.
+    pub fn clmm_collect_fees(
+        ctx: Context<ClmmCall>,
+        amount_0_min: u64,
+        amount_1_min: u64,
+    ) -> Result<()> {
+        let accounts = &ctx.remaining_accounts[..];
+        require!(
+            accounts.len() >= DECREASE_FLAGS.len(),
+            VaultError::RaydiumAccountsMissing
+        );
+        let config_key = ctx.accounts.config.key();
+        require!(*accounts[0].key == config_key, VaultError::BadAccountOrder);
+        require_vault_owned(&accounts[9], &config_key)?;
+        require_vault_owned(&accounts[10], &config_key)?;
+
+        let mut flags = DECREASE_FLAGS.to_vec();
+        flags.extend(std::iter::repeat((true, false)).take(accounts.len() - DECREASE_FLAGS.len()));
+
+        let (admin, bump) = (ctx.accounts.config.admin, ctx.accounts.config.bump);
+        let seeds: &[&[&[u8]]] = &[&[b"config", admin.as_ref(), &[bump]]];
+        let args = serialize_args(&DecreaseArgs {
+            liquidity: 0,
+            amount_0_min,
+            amount_1_min,
+        })?;
+        invoke_clmm(
+            &ctx.accounts.raydium_clmm.to_account_info(),
+            "decrease_liquidity_v2",
+            args,
+            accounts,
+            &flags,
+            seeds,
+        )
+    }
+
+    /// Week 13: close the position. Liquidity and owed fees must be zero first (collect, then close).
+    /// `remaining_accounts` = the 6 accounts in order (notes section 5).
+    pub fn clmm_close_position(ctx: Context<ClmmCall>) -> Result<()> {
+        let accounts = &ctx.remaining_accounts[..];
+        require!(
+            accounts.len() == CLOSE_FLAGS.len(),
+            VaultError::RaydiumAccountsMissing
+        );
+        require!(*accounts[0].key == ctx.accounts.config.key(), VaultError::BadAccountOrder);
+
+        let (admin, bump) = (ctx.accounts.config.admin, ctx.accounts.config.bump);
+        let seeds: &[&[&[u8]]] = &[&[b"config", admin.as_ref(), &[bump]]];
+        invoke_clmm(
+            &ctx.accounts.raydium_clmm.to_account_info(),
+            "close_position",
+            Vec::new(),
+            accounts,
+            &CLOSE_FLAGS,
+            seeds,
+        )?;
+
+        let config = &mut ctx.accounts.config;
+        config.open_positions = config
+            .open_positions
+            .checked_sub(1)
+            .ok_or(VaultError::MathOverflow)?;
+        Ok(())
+    }
 }
 
 #[account]
