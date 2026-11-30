@@ -2,6 +2,13 @@ use anchor_lang::prelude::*;
 use anchor_spl::associated_token::AssociatedToken;
 use anchor_spl::token::{self, Burn, Mint, MintTo, Token, TokenAccount, Transfer};
 
+pub mod raydium;
+
+use raydium::{
+    invoke_clmm, require_vault_owned, serialize_args, DecreaseArgs, OpenPositionArgs, SwapArgs,
+    CLOSE_FLAGS, DECREASE_FLAGS, OPEN_FLAGS, SWAP_FLAGS,
+};
+
 declare_id!("Stake11111111111111111111111111111111111111");
 
 /// Share price rule (course week 9):
@@ -22,6 +29,7 @@ pub mod liquidity_vault {
         config.share_mint = ctx.accounts.share_mint.key();
         config.vault_token = ctx.accounts.vault_token.key();
         config.total_shares = 0;
+        config.open_positions = 0;
         config.bump = ctx.bumps.config;
 
         msg!("vault created for admin {}", config.admin);
@@ -41,6 +49,7 @@ pub mod liquidity_vault {
     /// Deposit: the user moves tokens into the vault and receives share tokens.
     pub fn deposit(ctx: Context<Deposit>, amount: u64) -> Result<()> {
         require!(amount > 0, VaultError::ZeroAmount);
+        require!(ctx.accounts.config.open_positions == 0, VaultError::FundsDeployed);
 
         let total_shares = ctx.accounts.config.total_shares;
         // Balance before this deposit: this is the "total assets" the new shares are priced against.
@@ -111,6 +120,7 @@ pub mod liquidity_vault {
     /// by a Token-program transfer that the config PDA signs (CPI with PDA signature).
     pub fn withdraw(ctx: Context<Withdraw>, shares: u64) -> Result<()> {
         require!(shares > 0, VaultError::ZeroAmount);
+        require!(ctx.accounts.config.open_positions == 0, VaultError::FundsDeployed);
         require!(
             ctx.accounts.position.shares >= shares,
             VaultError::InsufficientShares
@@ -173,6 +183,56 @@ pub mod liquidity_vault {
         msg!("burned {} shares, returned {} tokens", shares, assets);
         Ok(())
     }
+
+    /// Week 12: second token storage for the pool's other token (owned by the config PDA).
+    pub fn create_second_vault(ctx: Context<CreateSecondVault>) -> Result<()> {
+        msg!("second vault for mint {}", ctx.accounts.mint_b.key());
+        Ok(())
+    }
+
+    /// Week 12: swap through Raydium CLMM. The vault is the swapper; the config PDA signs.
+    /// `remaining_accounts` = the 13 swap_v2 accounts in order, then tick arrays.
+    /// other_amount_threshold is the slippage limit: the minimum amount to receive.
+    pub fn clmm_swap(
+        ctx: Context<ClmmCall>,
+        amount: u64,
+        other_amount_threshold: u64,
+        sqrt_price_limit_x64: u128,
+        is_base_input: bool,
+    ) -> Result<()> {
+        require!(amount > 0, VaultError::ZeroAmount);
+        let accounts = &ctx.remaining_accounts[..];
+        require!(
+            accounts.len() >= SWAP_FLAGS.len(),
+            VaultError::RaydiumAccountsMissing
+        );
+        let config_key = ctx.accounts.config.key();
+        require!(*accounts[0].key == config_key, VaultError::BadAccountOrder);
+        // input (3) and output (4) token accounts must be the vault's own accounts
+        require_vault_owned(&accounts[3], &config_key)?;
+        require_vault_owned(&accounts[4], &config_key)?;
+
+        let mut flags = SWAP_FLAGS.to_vec();
+        flags.extend(std::iter::repeat((true, false)).take(accounts.len() - SWAP_FLAGS.len()));
+
+        let (admin, bump) = (ctx.accounts.config.admin, ctx.accounts.config.bump);
+        let seeds: &[&[&[u8]]] = &[&[b"config", admin.as_ref(), &[bump]]];
+        let args = serialize_args(&SwapArgs {
+            amount,
+            other_amount_threshold,
+            sqrt_price_limit_x64,
+            is_base_input,
+        })?;
+        invoke_clmm(
+            &ctx.accounts.raydium_clmm.to_account_info(),
+            "swap_v2",
+            args,
+            accounts,
+            &flags,
+            seeds,
+        )
+    }
+
 }
 
 #[account]
@@ -184,6 +244,10 @@ pub struct Config {
     pub vault_token: Pubkey,
     /// Total share tokens issued.
     pub total_shares: u64,
+    /// Number of Raydium CLMM positions the vault holds. While above zero, funds are in a pool
+    /// and the share price (vault token balance only) would be wrong, so deposits and withdrawals
+    /// are paused.
+    pub open_positions: u32,
     pub bump: u8,
 }
 
@@ -207,6 +271,18 @@ pub enum VaultError {
     MathOverflow,
     #[msg("not enough shares")]
     InsufficientShares,
+    #[msg("Raydium account list has the wrong length")]
+    RaydiumAccountsMismatch,
+    #[msg("Raydium account list is missing")]
+    RaydiumAccountsMissing,
+    #[msg("could not serialize Raydium arguments")]
+    RaydiumBadArgs,
+    #[msg("account is not owned by the vault")]
+    WrongOwner,
+    #[msg("account is not in the expected position")]
+    BadAccountOrder,
+    #[msg("funds are in a CLMM position: close positions before deposit or withdraw")]
+    FundsDeployed,
 }
 
 #[derive(Accounts)]
@@ -360,4 +436,50 @@ pub struct Withdraw<'info> {
     pub position: Account<'info, UserPosition>,
 
     pub token_program: Program<'info, Token>,
+}
+
+#[derive(Accounts)]
+pub struct CreateSecondVault<'info> {
+    #[account(mut)]
+    pub admin: Signer<'info>,
+
+    #[account(
+        seeds = [b"config", admin.key().as_ref()],
+        bump = config.bump,
+        has_one = admin,
+    )]
+    pub config: Account<'info, Config>,
+
+    pub mint_b: Account<'info, Mint>,
+
+    #[account(
+        init,
+        payer = admin,
+        token::mint = mint_b,
+        token::authority = config,
+        seeds = [b"vault_b", config.key().as_ref(), mint_b.key().as_ref()],
+        bump
+    )]
+    pub vault_b: Account<'info, TokenAccount>,
+
+    pub token_program: Program<'info, Token>,
+    pub system_program: Program<'info, System>,
+}
+
+/// Admin-only context for Raydium calls. The Raydium accounts come in `remaining_accounts`.
+#[derive(Accounts)]
+pub struct ClmmCall<'info> {
+    pub admin: Signer<'info>,
+
+    #[account(
+        mut,
+        seeds = [b"config", admin.key().as_ref()],
+        bump = config.bump,
+        has_one = admin,
+    )]
+    pub config: Account<'info, Config>,
+
+    /// CHECK: checked against the Raydium CLMM program id below.
+    #[account(address = raydium::clmm_program_id())]
+    pub raydium_clmm: UncheckedAccount<'info>,
 }
