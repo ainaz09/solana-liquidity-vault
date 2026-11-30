@@ -34,6 +34,11 @@ export function getProgram(connection: Connection, wallet: AnchorWallet): Progra
   return new Program(idl as Idl, provider);
 }
 
+/** Turns an unknown thrown value into readable text for the status line. */
+export function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
 /** Converts a user-typed integer (in the token's smallest units) into a string. Returns null if invalid. */
 export function parseBaseUnits(input: string): string | null {
   const trimmed = input.trim();
