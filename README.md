@@ -40,3 +40,7 @@ anchor deploy --provider.cluster devnet
 ## Status
 
 - Weeks 8-10 written, not yet built or deployed. Devnet deployment and Explorer links will be added once it is built on a machine with Solana CLI and Anchor installed.
+
+## Week 11: Raydium CLMM notes
+
+Reference for the CLMM pool and its accounts: `docs/week11-raydium-clmm-notes.md`. It lists which facts were confirmed in source and which are still unverified (section 7). Open items must be checked on devnet before weeks 12-13 code is written against them, in particular the devnet program id, the PDA for the position, and the reward accounts.
