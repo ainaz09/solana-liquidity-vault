@@ -1,6 +1,6 @@
 use anchor_lang::prelude::*;
 use anchor_spl::associated_token::AssociatedToken;
-use anchor_spl::token::{self, Mint, MintTo, Token, TokenAccount, Transfer};
+use anchor_spl::token::{self, Burn, Mint, MintTo, Token, TokenAccount, Transfer};
 
 declare_id!("Stake11111111111111111111111111111111111111");
 
@@ -104,6 +104,75 @@ pub mod liquidity_vault {
         msg!("deposited {} tokens, minted {} shares", amount, shares);
         Ok(())
     }
+
+    /// Withdraw (week 10): the user returns share tokens and receives their part of the vault.
+    ///   assets = shares * total_assets / total_shares
+    /// The share tokens are burned by the user (user signs). The tokens leave the vault
+    /// by a Token-program transfer that the config PDA signs (CPI with PDA signature).
+    pub fn withdraw(ctx: Context<Withdraw>, shares: u64) -> Result<()> {
+        require!(shares > 0, VaultError::ZeroAmount);
+        require!(
+            ctx.accounts.position.shares >= shares,
+            VaultError::InsufficientShares
+        );
+
+        let total_shares = ctx.accounts.config.total_shares;
+        let total_assets = ctx.accounts.vault_token.amount;
+        require!(total_shares > 0, VaultError::InsufficientShares);
+
+        let assets_u128 = (shares as u128)
+            .checked_mul(total_assets as u128)
+            .ok_or(VaultError::MathOverflow)?
+            .checked_div(total_shares as u128)
+            .ok_or(VaultError::MathOverflow)?;
+        let assets = u64::try_from(assets_u128).map_err(|_| VaultError::MathOverflow)?;
+        require!(assets > 0, VaultError::ZeroAmount);
+
+        // 1) Burn the user's share tokens. The user signs.
+        token::burn(
+            CpiContext::new(
+                ctx.accounts.token_program.to_account_info(),
+                Burn {
+                    mint: ctx.accounts.share_mint.to_account_info(),
+                    from: ctx.accounts.user_share_token.to_account_info(),
+                    authority: ctx.accounts.user.to_account_info(),
+                },
+            ),
+            shares,
+        )?;
+
+        // 2) Return tokens: vault -> user. The config PDA signs, because the vault is owned by it.
+        let admin_key = ctx.accounts.config.admin;
+        let bump = ctx.accounts.config.bump;
+        let signer_seeds: &[&[&[u8]]] = &[&[b"config", admin_key.as_ref(), &[bump]]];
+        token::transfer(
+            CpiContext::new_with_signer(
+                ctx.accounts.token_program.to_account_info(),
+                Transfer {
+                    from: ctx.accounts.vault_token.to_account_info(),
+                    to: ctx.accounts.user_deposit_token.to_account_info(),
+                    authority: ctx.accounts.config.to_account_info(),
+                },
+                signer_seeds,
+            ),
+            assets,
+        )?;
+
+        // 3) Bookkeeping.
+        let config = &mut ctx.accounts.config;
+        config.total_shares = config
+            .total_shares
+            .checked_sub(shares)
+            .ok_or(VaultError::MathOverflow)?;
+        let position = &mut ctx.accounts.position;
+        position.shares = position
+            .shares
+            .checked_sub(shares)
+            .ok_or(VaultError::MathOverflow)?;
+
+        msg!("burned {} shares, returned {} tokens", shares, assets);
+        Ok(())
+    }
 }
 
 #[account]
@@ -136,6 +205,8 @@ pub enum VaultError {
     ZeroShares,
     #[msg("arithmetic overflow")]
     MathOverflow,
+    #[msg("not enough shares")]
+    InsufficientShares,
 }
 
 #[derive(Accounts)]
@@ -247,4 +318,46 @@ pub struct Deposit<'info> {
     pub token_program: Program<'info, Token>,
     pub associated_token_program: Program<'info, AssociatedToken>,
     pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+pub struct Withdraw<'info> {
+    #[account(mut)]
+    pub user: Signer<'info>,
+
+    #[account(
+        mut,
+        seeds = [b"config", config.admin.as_ref()],
+        bump = config.bump,
+    )]
+    pub config: Account<'info, Config>,
+
+    #[account(mut, address = config.share_mint)]
+    pub share_mint: Account<'info, Mint>,
+
+    #[account(mut, address = config.vault_token)]
+    pub vault_token: Account<'info, TokenAccount>,
+
+    #[account(
+        mut,
+        token::mint = config.deposit_mint,
+        token::authority = user,
+    )]
+    pub user_deposit_token: Account<'info, TokenAccount>,
+
+    #[account(
+        mut,
+        token::mint = share_mint,
+        token::authority = user,
+    )]
+    pub user_share_token: Account<'info, TokenAccount>,
+
+    #[account(
+        mut,
+        seeds = [b"position", config.key().as_ref(), user.key().as_ref()],
+        bump = position.bump,
+    )]
+    pub position: Account<'info, UserPosition>,
+
+    pub token_program: Program<'info, Token>,
 }

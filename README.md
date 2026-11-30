@@ -17,6 +17,7 @@ PDAs have no private key. Only this program can sign for them, so no admin or ot
 
 - `initialize_vault`: creates `Config`, `share_mint`, `vault_token`.
 - `open_position`: creates the user's `UserPosition`. Its address is derived from (config, user), so it can be found without a list of users.
+- `withdraw(shares)` (week 10): the user burns `shares` share tokens (user signs). The program returns `shares * total_assets / total_shares` tokens from the vault. The vault transfer is signed by the config PDA with `invoke_signed` semantics (Anchor `new_with_signer`), so you can see the CPI in the transaction's inner instructions.
 - `deposit(amount)` (week 9): the user transfers `amount` tokens into `vault_token`, and the program mints share tokens to the user.
 
 ### Share price (week 9)
@@ -38,4 +39,4 @@ anchor deploy --provider.cluster devnet
 
 ## Status
 
-- Weeks 8-9 written, not yet built or deployed. Devnet deployment and Explorer links will be added once it is built on a machine with Solana CLI and Anchor installed.
+- Weeks 8-10 written, not yet built or deployed. Devnet deployment and Explorer links will be added once it is built on a machine with Solana CLI and Anchor installed.
